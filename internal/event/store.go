@@ -116,6 +116,92 @@ func eventByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, idempotencyK
 	return event, nil
 }
 
+// Get loads one event for this tenant.
+func (s *Store) Get(ctx context.Context, tenantID, id uuid.UUID) (Event, error) {
+	event, err := scanEvent(s.pool.QueryRow(ctx, `
+		SELECT `+eventColumns+`
+		FROM events
+		WHERE id = $1 AND tenant_id = $2
+	`, id, tenantID))
+	if err != nil {
+		return Event{}, wrapErr("get event", err)
+	}
+	return event, nil
+}
+
+// List returns events for this tenant, newest first, after an optional cursor.
+// eventType filters when non-empty. limitPlusOne should be the page size plus one.
+func (s *Store) List(ctx context.Context, tenantID uuid.UUID, eventType string, createdAt time.Time, id uuid.UUID, limitPlusOne int) ([]Event, error) {
+	query := `
+		SELECT ` + eventColumns + `
+		FROM events
+		WHERE tenant_id = $1
+	`
+	args := []any{tenantID}
+	arg := 2
+	if eventType != "" {
+		query += fmt.Sprintf(` AND event_type = $%d`, arg)
+		args = append(args, eventType)
+		arg++
+	}
+	if id != uuid.Nil {
+		query += fmt.Sprintf(` AND (created_at, id) < ($%d, $%d)`, arg, arg+1)
+		args = append(args, createdAt, id)
+		arg += 2
+	}
+	query += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d`, arg)
+	args = append(args, limitPlusOne)
+
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+	defer rows.Close()
+
+	var events []Event
+	for rows.Next() {
+		event, err := scanEvent(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list events: %w", err)
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+	return events, nil
+}
+
+// ListDeliveries returns this event's deliveries for the tenant, newest first.
+func (s *Store) ListDeliveries(ctx context.Context, tenantID, eventID uuid.UUID) ([]DeliverySummary, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, endpoint_id, status, attempt_count, next_attempt_at, completed_at
+		FROM deliveries
+		WHERE tenant_id = $1 AND event_id = $2
+		ORDER BY created_at DESC, id DESC
+	`, tenantID, eventID)
+	if err != nil {
+		return nil, fmt.Errorf("list event deliveries: %w", err)
+	}
+	defer rows.Close()
+
+	var out []DeliverySummary
+	for rows.Next() {
+		var d DeliverySummary
+		if err := rows.Scan(&d.ID, &d.EndpointID, &d.Status, &d.AttemptCount, &d.NextAttemptAt, &d.CompletedAt); err != nil {
+			return nil, fmt.Errorf("list event deliveries: %w", err)
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list event deliveries: %w", err)
+	}
+	if out == nil {
+		out = []DeliverySummary{}
+	}
+	return out, nil
+}
+
 func sameFingerprint(stored, got string) bool {
 	if len(stored) != len(got) {
 		return false
@@ -129,6 +215,7 @@ type rowScanner interface {
 
 func scanEvent(row rowScanner) (Event, error) {
 	var event Event
+	var fingerprint *string
 	err := row.Scan(
 		&event.ID,
 		&event.TenantID,
@@ -136,9 +223,12 @@ func scanEvent(row rowScanner) (Event, error) {
 		&event.Payload,
 		&event.WebhookBody,
 		&event.IdempotencyKey,
-		&event.Fingerprint,
+		&fingerprint,
 		&event.CreatedAt,
 	)
+	if fingerprint != nil {
+		event.Fingerprint = *fingerprint
+	}
 	return event, err
 }
 

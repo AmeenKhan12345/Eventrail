@@ -26,6 +26,14 @@ func (f fakeDeliveryService) Replay(context.Context, uuid.UUID, uuid.UUID) error
 	return f.replayErr
 }
 
+func (f fakeDeliveryService) List(context.Context, uuid.UUID, ListFilter, string, int) (ListPage, error) {
+	return ListPage{Deliveries: []Delivery{}}, nil
+}
+
+func (f fakeDeliveryService) Get(context.Context, uuid.UUID, uuid.UUID) (Detail, error) {
+	return Detail{}, ErrNotFound
+}
+
 type fakeLookup struct {
 	key auth.Key
 }

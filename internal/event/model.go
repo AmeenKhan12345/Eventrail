@@ -47,3 +47,20 @@ type Event struct {
 	Fingerprint    string
 	CreatedAt      time.Time
 }
+
+// DeliverySummary is one delivery on an event detail response.
+// It never carries secrets or webhook bodies.
+type DeliverySummary struct {
+	ID            uuid.UUID
+	EndpointID    uuid.UUID
+	Status        string
+	AttemptCount  int
+	NextAttemptAt time.Time
+	CompletedAt   *time.Time
+}
+
+// Detail is an event plus its deliveries for GET /v1/events/{id}.
+type Detail struct {
+	Event      Event
+	Deliveries []DeliverySummary
+}

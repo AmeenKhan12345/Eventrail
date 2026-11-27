@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/AmeenKhan12345/Eventrail/internal/page"
 )
 
 const maxIdempotencyKeyLen = 255
@@ -22,6 +24,9 @@ var eventTypePattern = regexp.MustCompile(`^[a-z0-9_.-]{1,100}$`)
 // store is the data access the service needs. *Store satisfies it.
 type store interface {
 	CreateWithFanOut(ctx context.Context, tenantID, id uuid.UUID, createdAt time.Time, eventType string, payload, webhookBody []byte, idempotencyKey *string, fingerprint string) (Event, int, bool, error)
+	Get(ctx context.Context, tenantID, id uuid.UUID) (Event, error)
+	List(ctx context.Context, tenantID uuid.UUID, eventType string, createdAt time.Time, id uuid.UUID, limitPlusOne int) ([]Event, error)
+	ListDeliveries(ctx context.Context, tenantID, eventID uuid.UUID) ([]DeliverySummary, error)
 }
 
 // Service checks an ingested event, then stores it and its deliveries.
@@ -89,4 +94,49 @@ func isJSONObject(payload []byte) bool {
 func fingerprint(body []byte) string {
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
+}
+
+// ListPage is one page of events plus an opaque cursor for the next page.
+type ListPage struct {
+	Events     []Event
+	NextCursor string
+}
+
+// List returns events for this tenant, newest first. An empty eventType means every type.
+func (s *Service) List(ctx context.Context, tenantID uuid.UUID, eventType, cursor string, limit int) (ListPage, error) {
+	if eventType != "" && !eventTypePattern.MatchString(eventType) {
+		return ListPage{}, InvalidInput("event type is invalid")
+	}
+	cur, err := page.Decode(cursor)
+	if err != nil {
+		return ListPage{}, InvalidInput("cursor is invalid")
+	}
+	limit = page.ClampLimit(limit)
+	events, err := s.store.List(ctx, tenantID, eventType, cur.CreatedAt, cur.ID, limit+1)
+	if err != nil {
+		return ListPage{}, err
+	}
+	out := ListPage{Events: events}
+	if len(out.Events) > limit {
+		last := out.Events[limit-1]
+		out.NextCursor = page.Encode(page.Cursor{CreatedAt: last.CreatedAt, ID: last.ID})
+		out.Events = out.Events[:limit]
+	}
+	if out.Events == nil {
+		out.Events = []Event{}
+	}
+	return out, nil
+}
+
+// Get returns one event and its deliveries for this tenant.
+func (s *Service) Get(ctx context.Context, tenantID, id uuid.UUID) (Detail, error) {
+	event, err := s.store.Get(ctx, tenantID, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	deliveries, err := s.store.ListDeliveries(ctx, tenantID, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	return Detail{Event: event, Deliveries: deliveries}, nil
 }

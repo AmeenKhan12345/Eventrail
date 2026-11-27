@@ -49,6 +49,18 @@ func (f *fakeStore) CreateWithFanOut(_ context.Context, _ uuid.UUID, id uuid.UUI
 	return f.event, f.created, f.replay, nil
 }
 
+func (f *fakeStore) Get(context.Context, uuid.UUID, uuid.UUID) (Event, error) {
+	return Event{}, ErrNotFound
+}
+
+func (f *fakeStore) List(context.Context, uuid.UUID, string, time.Time, uuid.UUID, int) ([]Event, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) ListDeliveries(context.Context, uuid.UUID, uuid.UUID) ([]DeliverySummary, error) {
+	return nil, nil
+}
+
 func TestIngestValidation(t *testing.T) {
 	longKey := strings.Repeat("k", 256)
 	tests := []struct {
