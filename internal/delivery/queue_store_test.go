@@ -71,7 +71,7 @@ func TestClaimIncrementsAttemptAndKeepsNextAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
-	if claimed == nil || claimed.DeliveryID != deliveryID || claimed.AttemptCount != 1 {
+	if claimed == nil || claimed.DeliveryID != deliveryID || claimed.AttemptCount != 1 || claimed.AttemptsBase != 0 {
 		t.Fatalf("claimed = %+v", claimed)
 	}
 	if claimed.URL != "https://example.com/hook" || !claimed.IsActive || claimed.DeletedAt != nil {
@@ -298,6 +298,7 @@ func TestRecordResultOutcomes(t *testing.T) {
 
 type deliveryState struct {
 	attemptCount int
+	attemptsBase int
 	next         time.Time
 	lease        *time.Time
 	status       string
@@ -355,10 +356,10 @@ func mustDelivery(t *testing.T, id uuid.UUID) deliveryState {
 	t.Helper()
 	var row deliveryState
 	err := pool.QueryRow(context.Background(), `
-		SELECT attempt_count, next_attempt_at, lease_until, status, completed_at
+		SELECT attempt_count, attempts_base, next_attempt_at, lease_until, status, completed_at
 		FROM deliveries
 		WHERE id = $1
-	`, id).Scan(&row.attemptCount, &row.next, &row.lease, &row.status, &row.completed)
+	`, id).Scan(&row.attemptCount, &row.attemptsBase, &row.next, &row.lease, &row.status, &row.completed)
 	if err != nil {
 		t.Fatalf("delivery: %v", err)
 	}

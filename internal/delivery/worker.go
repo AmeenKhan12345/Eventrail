@@ -21,8 +21,8 @@ const (
 	recordTimeout        = 5 * time.Second
 )
 
-// Store is the queue a worker claims from. *QueueStore implements it.
-type Store interface {
+// Queue is the claim/record surface a worker needs. *QueueStore implements it.
+type Queue interface {
 	Claim(ctx context.Context, lease time.Duration) (*Claimed, error)
 	RecordResult(ctx context.Context, claimed *Claimed, result Result, outcome Outcome) error
 }
@@ -39,7 +39,7 @@ type WorkerConfig struct {
 
 // Worker claims deliveries, sends the stored body, and records the result.
 type Worker struct {
-	store         Store
+	queue         Queue
 	box           *secrets.Box
 	sender        *Sender
 	concurrency   int
@@ -52,9 +52,9 @@ type Worker struct {
 
 // NewWorker checks the config. The lease must cover the send plus 10 seconds,
 // so a slow response is still inside the claim when the result is recorded.
-func NewWorker(store Store, box *secrets.Box, sender *Sender, cfg WorkerConfig) (*Worker, error) {
-	if store == nil {
-		return nil, fmt.Errorf("worker store is required")
+func NewWorker(queue Queue, box *secrets.Box, sender *Sender, cfg WorkerConfig) (*Worker, error) {
+	if queue == nil {
+		return nil, fmt.Errorf("worker queue is required")
 	}
 	if box == nil {
 		return nil, fmt.Errorf("worker box is required")
@@ -81,7 +81,7 @@ func NewWorker(store Store, box *secrets.Box, sender *Sender, cfg WorkerConfig) 
 		return nil, fmt.Errorf("worker lease must be at least the send timeout plus 10s")
 	}
 	return &Worker{
-		store:         store,
+		queue:         queue,
 		box:           box,
 		sender:        sender,
 		concurrency:   cfg.Concurrency,
@@ -127,7 +127,7 @@ func (w *Worker) loop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		claimed, err := w.store.Claim(ctx, w.lease)
+		claimed, err := w.queue.Claim(ctx, w.lease)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -160,7 +160,8 @@ func (w *Worker) wait(ctx context.Context) bool {
 }
 
 func (w *Worker) process(claimed *Claimed) {
-	if claimed.AttemptCount > 8 {
+	attemptsInRun := claimed.AttemptCount - claimed.AttemptsBase
+	if attemptsInRun > 8 {
 		w.record(claimed, Result{
 			FailureKind: FailureAttemptsExhausted,
 			ErrorText:   "attempt limit reached",
@@ -201,7 +202,7 @@ func (w *Worker) process(claimed *Claimed) {
 
 	outcome := Outcome{Kind: OutcomeSuccess}
 	if result.FailureKind != FailureNone {
-		outcome = w.failureOutcome(claimed.AttemptCount)
+		outcome = w.failureOutcome(attemptsInRun)
 	}
 	w.record(claimed, result, outcome)
 }
@@ -217,7 +218,7 @@ func (w *Worker) failureOutcome(attemptsMade int) Outcome {
 func (w *Worker) record(claimed *Claimed, result Result, outcome Outcome) {
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
-	err := w.store.RecordResult(ctx, claimed, result, outcome)
+	err := w.queue.RecordResult(ctx, claimed, result, outcome)
 	if err == nil {
 		return
 	}

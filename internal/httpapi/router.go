@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/AmeenKhan12345/Eventrail/internal/auth"
+	"github.com/AmeenKhan12345/Eventrail/internal/delivery"
 	"github.com/AmeenKhan12345/Eventrail/internal/endpoint"
 	"github.com/AmeenKhan12345/Eventrail/internal/event"
 	"github.com/AmeenKhan12345/Eventrail/internal/httpx"
@@ -28,6 +29,7 @@ func NewRouter(deps Deps) http.Handler {
 	tenants := tenant.NewHandler(tenant.NewService(tenant.NewStore(deps.Pool)))
 	endpoints := endpoint.NewHandler(endpoint.NewService(endpoint.NewStore(deps.Pool), deps.Box, deps.AllowInsecureURLs))
 	events := event.NewHandler(event.NewService(event.NewStore(deps.Pool)))
+	deliveries := delivery.NewHandler(delivery.NewService(delivery.NewStore(deps.Pool)))
 
 	router := chi.NewRouter()
 	router.Get("/healthz", healthz(deps.Pool))
@@ -39,6 +41,7 @@ func NewRouter(deps Deps) http.Handler {
 		r.Use(auth.Tenant(auth.NewStore(deps.Pool)))
 		r.Mount("/v1/endpoints", endpoints.Routes())
 		r.Mount("/v1/events", events.Routes())
+		r.Mount("/v1/deliveries", deliveries.Routes())
 	})
 	return router
 }

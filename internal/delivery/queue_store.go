@@ -35,10 +35,13 @@ type Outcome struct {
 
 // Claimed is one delivery a worker owns until the lease ends or the result is recorded.
 // SecretCiphertext is the encrypted endpoint secret. Callers must not log it.
+// AttemptsBase is the attempt_count frozen at the last replay. Attempts in this
+// run are AttemptCount - AttemptsBase.
 type Claimed struct {
 	DeliveryID       uuid.UUID
 	TenantID         uuid.UUID
 	AttemptCount     int
+	AttemptsBase     int
 	EventID          uuid.UUID
 	WebhookBody      string
 	URL              string
@@ -91,12 +94,13 @@ func (s *QueueStore) Claim(ctx context.Context, lease time.Duration) (*Claimed, 
 		  AND e.tenant_id = d.tenant_id
 		  AND ep.id = d.endpoint_id
 		  AND ep.tenant_id = d.tenant_id
-		RETURNING d.id, d.tenant_id, d.attempt_count, d.event_id,
+		RETURNING d.id, d.tenant_id, d.attempt_count, d.attempts_base, d.event_id,
 		          e.webhook_body, ep.url, ep.secret_ciphertext, ep.is_active, ep.deleted_at
 	`, lease.Milliseconds()).Scan(
 		&claimed.DeliveryID,
 		&claimed.TenantID,
 		&claimed.AttemptCount,
+		&claimed.AttemptsBase,
 		&claimed.EventID,
 		&claimed.WebhookBody,
 		&claimed.URL,
