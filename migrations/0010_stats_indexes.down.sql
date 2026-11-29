@@ -1,0 +1,5 @@
+DROP INDEX deliveries_status_tenant_id_next_attempt_at_idx;
+DROP INDEX deliveries_status_completed_at_idx;
+DROP INDEX deliveries_lease_until_idx;
+DROP INDEX delivery_attempts_created_at_idx;
+DROP INDEX delivery_attempts_tenant_id_created_at_idx;

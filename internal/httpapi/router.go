@@ -13,6 +13,7 @@ import (
 	"github.com/AmeenKhan12345/Eventrail/internal/event"
 	"github.com/AmeenKhan12345/Eventrail/internal/httpx"
 	"github.com/AmeenKhan12345/Eventrail/internal/secrets"
+	"github.com/AmeenKhan12345/Eventrail/internal/stats"
 	"github.com/AmeenKhan12345/Eventrail/internal/tenant"
 )
 
@@ -30,18 +31,21 @@ func NewRouter(deps Deps) http.Handler {
 	endpoints := endpoint.NewHandler(endpoint.NewService(endpoint.NewStore(deps.Pool), deps.Box, deps.AllowInsecureURLs))
 	events := event.NewHandler(event.NewService(event.NewStore(deps.Pool)))
 	deliveries := delivery.NewHandler(delivery.NewService(delivery.NewStore(deps.Pool)))
+	statsHandler := stats.NewHandler(stats.NewService(stats.NewStore(deps.Pool)))
 
 	router := chi.NewRouter()
 	router.Get("/healthz", healthz(deps.Pool))
 	router.Group(func(r chi.Router) {
 		r.Use(auth.Operator(deps.OperatorAPIKey))
 		r.Mount("/v1/tenants", tenants.Routes())
+		r.Mount("/v1/operator/stats", statsHandler.OperatorRoutes())
 	})
 	router.Group(func(r chi.Router) {
 		r.Use(auth.Tenant(auth.NewStore(deps.Pool)))
 		r.Mount("/v1/endpoints", endpoints.Routes())
 		r.Mount("/v1/events", events.Routes())
 		r.Mount("/v1/deliveries", deliveries.Routes())
+		r.Mount("/v1/stats", statsHandler.Routes())
 	})
 	return router
 }
