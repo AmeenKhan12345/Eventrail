@@ -77,6 +77,10 @@ func (f *fakeService) RotateSecret(_ context.Context, tenantID, id uuid.UUID) (E
 	return Endpoint{ID: id, TenantID: tenantID, URL: "https://example.com/hook", IsActive: true}, f.secret, nil
 }
 
+func (f *fakeService) ReplayFailed(context.Context, uuid.UUID, uuid.UUID) (ReplayFailedResult, error) {
+	return ReplayFailedResult{}, nil
+}
+
 func TestEndpointHTTP(t *testing.T) {
 	tenantID := uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 	endpointID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")

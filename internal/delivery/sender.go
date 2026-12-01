@@ -55,12 +55,15 @@ type Request struct {
 }
 
 // Result is the outcome of one attempt. StatusCode is 0 when there was no response.
+// RetryAfter is the wait parsed from a Retry-After response header. Invalid or
+// negative values are stored as 0. The worker only applies it for 429 and 503.
 type Result struct {
 	StatusCode      int
 	Latency         time.Duration
 	ResponseExcerpt string
 	ErrorText       string
 	FailureKind     FailureKind
+	RetryAfter      time.Duration
 }
 
 // Sender posts a signed webhook. It does not read a database or retry.
@@ -151,7 +154,11 @@ func (s *Sender) Send(ctx context.Context, req Request) Result {
 	defer resp.Body.Close()
 
 	excerpt, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(s.maxExcerpt)))
-	result := Result{StatusCode: resp.StatusCode, ResponseExcerpt: string(excerpt)}
+	result := Result{
+		StatusCode:      resp.StatusCode,
+		ResponseExcerpt: string(excerpt),
+		RetryAfter:      parseRetryAfter(resp.Header.Get("Retry-After"), now),
+	}
 	if readErr != nil {
 		result.FailureKind = FailureNetwork
 		result.ErrorText = readErr.Error()
@@ -164,6 +171,29 @@ func (s *Sender) Send(ctx context.Context, req Request) Result {
 	}
 	result.FailureKind = FailureNone
 	return finish(result)
+}
+
+// parseRetryAfter reads an HTTP Retry-After value as a duration from now.
+// It accepts delta-seconds and HTTP-date. Invalid or negative values return 0.
+func parseRetryAfter(raw string, now time.Time) time.Duration {
+	if raw == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if secs < 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	when, err := http.ParseTime(raw)
+	if err != nil {
+		return 0
+	}
+	delay := when.Sub(now)
+	if delay < 0 {
+		return 0
+	}
+	return delay
 }
 
 func refuseRedirect(*http.Request, []*http.Request) error {

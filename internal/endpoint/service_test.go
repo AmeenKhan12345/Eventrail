@@ -73,6 +73,10 @@ func (f *fakeStore) RotateSecret(_ context.Context, _, _ uuid.UUID, ciphertext [
 	return Endpoint{ID: uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), URL: "https://example.com/hook"}, nil
 }
 
+func (f *fakeStore) ReplayFailed(context.Context, uuid.UUID, uuid.UUID) (ReplayFailedResult, error) {
+	return ReplayFailedResult{}, nil
+}
+
 func TestCreateValidation(t *testing.T) {
 	longURL := "https://example.com/" + strings.Repeat("a", 2048)
 	tests := []struct {

@@ -76,15 +76,18 @@ type DeliverySeries struct {
 
 // EndpointStat is one row in GET /v1/stats/endpoints.
 type EndpointStat struct {
-	EndpointID    uuid.UUID  `json:"endpoint_id"`
-	URL           string     `json:"url"`
-	IsActive      bool       `json:"is_active"`
-	Attempts      int64      `json:"attempts"`
-	Successes     int64      `json:"successes"`
-	SuccessRate   *float64   `json:"success_rate"`
-	LastSuccessAt *time.Time `json:"last_success_at"`
-	LastFailureAt *time.Time `json:"last_failure_at"`
-	P95LatencyMS  float64    `json:"p95_latency_ms"`
+	EndpointID          uuid.UUID  `json:"endpoint_id"`
+	URL                 string     `json:"url"`
+	IsActive            bool       `json:"is_active"`
+	DisabledReason      *string    `json:"disabled_reason"`
+	FailingSince        *time.Time `json:"failing_since"`
+	ConsecutiveFailures int64      `json:"consecutive_failures"`
+	Attempts            int64      `json:"attempts"`
+	Successes           int64      `json:"successes"`
+	SuccessRate         *float64   `json:"success_rate"`
+	LastSuccessAt       *time.Time `json:"last_success_at"`
+	LastFailureAt       *time.Time `json:"last_failure_at"`
+	P95LatencyMS        float64    `json:"p95_latency_ms"`
 }
 
 // EndpointStats is GET /v1/stats/endpoints.

@@ -184,6 +184,9 @@ func (s *Store) EndpointStats(ctx context.Context, tenantID uuid.UUID, since, un
 			e.id,
 			e.url,
 			e.is_active,
+			e.disabled_reason,
+			e.failing_since,
+			e.consecutive_failures::bigint,
 			COALESCE(COUNT(a.id), 0)::bigint AS attempts,
 			COALESCE(COUNT(a.id) FILTER (WHERE a.failure_kind = 'none'), 0)::bigint AS successes,
 			MAX(a.created_at) FILTER (WHERE a.failure_kind = 'none') AS last_success_at,
@@ -200,7 +203,7 @@ func (s *Store) EndpointStats(ctx context.Context, tenantID uuid.UUID, since, un
 		 AND a.created_at < $3
 		WHERE e.tenant_id = $1
 		  AND e.deleted_at IS NULL
-		GROUP BY e.id, e.url, e.is_active
+		GROUP BY e.id, e.url, e.is_active, e.disabled_reason, e.failing_since, e.consecutive_failures
 		ORDER BY e.created_at DESC, e.id DESC
 	`, tenantID, since, until)
 	if err != nil {
@@ -215,6 +218,9 @@ func (s *Store) EndpointStats(ctx context.Context, tenantID uuid.UUID, since, un
 			&st.EndpointID,
 			&st.URL,
 			&st.IsActive,
+			&st.DisabledReason,
+			&st.FailingSince,
+			&st.ConsecutiveFailures,
 			&st.Attempts,
 			&st.Successes,
 			&st.LastSuccessAt,

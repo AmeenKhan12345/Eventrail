@@ -19,6 +19,7 @@ const (
 	defaultShutdownGrace = 15 * time.Second
 	leaseMargin          = 10 * time.Second
 	recordTimeout        = 5 * time.Second
+	maxRetryAfterDelay   = 12 * time.Hour
 )
 
 // Queue is the claim/record surface a worker needs. *QueueStore implements it.
@@ -201,16 +202,27 @@ func (w *Worker) process(claimed *Claimed) {
 	cancel()
 
 	outcome := Outcome{Kind: OutcomeSuccess}
-	if result.FailureKind != FailureNone {
-		outcome = w.failureOutcome(attemptsInRun)
+	switch {
+	case result.FailureKind == FailureNone:
+	case result.StatusCode == 410:
+		// Gone: fail the delivery immediately and let RecordResult disable the endpoint.
+		outcome = Outcome{Kind: OutcomeFailure}
+	case result.FailureKind != FailureNone:
+		outcome = w.failureOutcome(attemptsInRun, result)
 	}
 	w.record(claimed, result, outcome)
 }
 
-func (w *Worker) failureOutcome(attemptsMade int) Outcome {
+func (w *Worker) failureOutcome(attemptsMade int, result Result) Outcome {
 	delay, ok := NextDelay(attemptsMade, w.jitter)
 	if !ok {
 		return Outcome{Kind: OutcomeFailure}
+	}
+	if (result.StatusCode == 429 || result.StatusCode == 503) && result.RetryAfter > delay {
+		delay = result.RetryAfter
+	}
+	if delay > maxRetryAfterDelay {
+		delay = maxRetryAfterDelay
 	}
 	return Outcome{Kind: OutcomeRetry, Delay: delay}
 }

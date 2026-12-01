@@ -30,6 +30,7 @@ type store interface {
 	Update(ctx context.Context, tenantID, id uuid.UUID, url, description *string, isActive *bool, eventTypes *[]string) (Endpoint, error)
 	SoftDelete(ctx context.Context, tenantID, id uuid.UUID) error
 	RotateSecret(ctx context.Context, tenantID, id uuid.UUID, secretCiphertext []byte) (Endpoint, error)
+	ReplayFailed(ctx context.Context, tenantID, endpointID uuid.UUID) (ReplayFailedResult, error)
 }
 
 // Service applies endpoint rules, then calls a store.
@@ -114,6 +115,11 @@ func (s *Service) Update(ctx context.Context, tenantID, id uuid.UUID, rawURL, de
 // SoftDelete hides the tenant's endpoint.
 func (s *Service) SoftDelete(ctx context.Context, tenantID, id uuid.UUID) error {
 	return s.store.SoftDelete(ctx, tenantID, id)
+}
+
+// ReplayFailed queues failed deliveries for this endpoint again.
+func (s *Service) ReplayFailed(ctx context.Context, tenantID, id uuid.UUID) (ReplayFailedResult, error) {
+	return s.store.ReplayFailed(ctx, tenantID, id)
 }
 
 // RotateSecret generates a new signing secret and stores its ciphertext.

@@ -40,6 +40,7 @@ type Outcome struct {
 type Claimed struct {
 	DeliveryID       uuid.UUID
 	TenantID         uuid.UUID
+	EndpointID       uuid.UUID
 	AttemptCount     int
 	AttemptsBase     int
 	EventID          uuid.UUID
@@ -50,15 +51,51 @@ type Claimed struct {
 	DeletedAt        *time.Time
 }
 
+const (
+	defaultDisableMinFailures = 10
+	defaultDisableAfter       = 72 * time.Hour
+)
+
 // QueueStore claims due deliveries and records one attempt.
 // The worker is the caller. This type does not send HTTP.
 type QueueStore struct {
-	pool *pgxpool.Pool
+	pool               *pgxpool.Pool
+	disableMinFailures int
+	disableAfter       time.Duration
+	now                func() time.Time
 }
 
-// NewQueueStore wraps a pool. The caller owns the pool and closes it.
+// NewQueueStore wraps a pool with default auto-disable thresholds
+// (10 failures and 72h). The caller owns the pool and closes it.
 func NewQueueStore(pool *pgxpool.Pool) *QueueStore {
-	return &QueueStore{pool: pool}
+	return NewQueueStoreWithConfig(pool, QueueConfig{})
+}
+
+// QueueConfig is the protective-control settings RecordResult uses.
+// Zero DisableMinFailures, DisableAfter, and Now use the defaults.
+type QueueConfig struct {
+	DisableMinFailures int
+	DisableAfter       time.Duration
+	Now                func() time.Time
+}
+
+// NewQueueStoreWithConfig wraps a pool with the given auto-disable settings.
+func NewQueueStoreWithConfig(pool *pgxpool.Pool, cfg QueueConfig) *QueueStore {
+	if cfg.DisableMinFailures == 0 {
+		cfg.DisableMinFailures = defaultDisableMinFailures
+	}
+	if cfg.DisableAfter == 0 {
+		cfg.DisableAfter = defaultDisableAfter
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &QueueStore{
+		pool:               pool,
+		disableMinFailures: cfg.DisableMinFailures,
+		disableAfter:       cfg.DisableAfter,
+		now:                cfg.Now,
+	}
 }
 
 // Claim takes one due delivery and returns. The statement ends before Claim
@@ -94,11 +131,12 @@ func (s *QueueStore) Claim(ctx context.Context, lease time.Duration) (*Claimed, 
 		  AND e.tenant_id = d.tenant_id
 		  AND ep.id = d.endpoint_id
 		  AND ep.tenant_id = d.tenant_id
-		RETURNING d.id, d.tenant_id, d.attempt_count, d.attempts_base, d.event_id,
+		RETURNING d.id, d.tenant_id, d.endpoint_id, d.attempt_count, d.attempts_base, d.event_id,
 		          e.webhook_body, ep.url, ep.secret_ciphertext, ep.is_active, ep.deleted_at
 	`, lease.Milliseconds()).Scan(
 		&claimed.DeliveryID,
 		&claimed.TenantID,
+		&claimed.EndpointID,
 		&claimed.AttemptCount,
 		&claimed.AttemptsBase,
 		&claimed.EventID,
@@ -122,6 +160,8 @@ func (s *QueueStore) Claim(ctx context.Context, lease time.Duration) (*Claimed, 
 // rows means a newer claim owns the row, or this result was already recorded:
 // the transaction rolls back and returns ErrStaleClaim, and no attempt is inserted.
 // The attempt row is inserted only after that guard matches.
+// The delivery row is always updated first, then the endpoint row, so every
+// writer takes locks in the same order.
 func (s *QueueStore) RecordResult(ctx context.Context, claimed *Claimed, result Result, outcome Outcome) error {
 	if claimed == nil {
 		return fmt.Errorf("record delivery result: claimed delivery is required")
@@ -149,10 +189,87 @@ func (s *QueueStore) RecordResult(ctx context.Context, claimed *Claimed, result 
 	if err := insertAttempt(ctx, tx, claimed, result); err != nil {
 		return err
 	}
+	if err := s.updateEndpointAfterAttempt(ctx, tx, claimed, result); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("record delivery result: %w", err)
 	}
 	return nil
+}
+
+func (s *QueueStore) updateEndpointAfterAttempt(ctx context.Context, tx pgx.Tx, claimed *Claimed, result Result) error {
+	now := s.now().UTC()
+	switch {
+	case result.FailureKind == FailureNone:
+		// Conditional: healthy endpoints with no streak take no row lock.
+		_, err := tx.Exec(ctx, `
+			UPDATE endpoints
+			SET failing_since = NULL,
+			    consecutive_failures = 0,
+			    updated_at = $2
+			WHERE id = $1
+			  AND tenant_id = $3
+			  AND failing_since IS NOT NULL
+		`, claimed.EndpointID, now, claimed.TenantID)
+		if err != nil {
+			return fmt.Errorf("record delivery result: reset endpoint streak: %w", err)
+		}
+		return nil
+	case result.StatusCode == 410:
+		_, err := tx.Exec(ctx, `
+			UPDATE endpoints
+			SET is_active = false,
+			    disabled_reason = 'endpoint_gone',
+			    disabled_at = $2,
+			    failing_since = COALESCE(failing_since, $2),
+			    consecutive_failures = consecutive_failures + 1,
+			    updated_at = $2
+			WHERE id = $1
+			  AND tenant_id = $3
+		`, claimed.EndpointID, now, claimed.TenantID)
+		if err != nil {
+			return fmt.Errorf("record delivery result: disable gone endpoint: %w", err)
+		}
+		return nil
+	case result.FailureKind == FailureEndpointUnavailable:
+		// Already inactive or deleted; leave protective fields alone.
+		return nil
+	default:
+		// Thresholds use the injectable clock: streak age is measured as
+		// now - COALESCE(failing_since, now), so the first failure never auto-disables.
+		cutoff := now.Add(-s.disableAfter)
+		_, err := tx.Exec(ctx, `
+			UPDATE endpoints
+			SET failing_since = COALESCE(failing_since, $2),
+			    consecutive_failures = consecutive_failures + 1,
+			    is_active = CASE
+			        WHEN consecutive_failures + 1 >= $4
+			         AND COALESCE(failing_since, $2) <= $5
+			        THEN false
+			        ELSE is_active
+			    END,
+			    disabled_reason = CASE
+			        WHEN consecutive_failures + 1 >= $4
+			         AND COALESCE(failing_since, $2) <= $5
+			        THEN 'auto_disabled'
+			        ELSE disabled_reason
+			    END,
+			    disabled_at = CASE
+			        WHEN consecutive_failures + 1 >= $4
+			         AND COALESCE(failing_since, $2) <= $5
+			        THEN $2
+			        ELSE disabled_at
+			    END,
+			    updated_at = $2
+			WHERE id = $1
+			  AND tenant_id = $3
+		`, claimed.EndpointID, now, claimed.TenantID, s.disableMinFailures, cutoff)
+		if err != nil {
+			return fmt.Errorf("record delivery result: increment endpoint streak: %w", err)
+		}
+		return nil
+	}
 }
 
 func finishDelivery(claimed *Claimed, outcome Outcome) (string, []any, error) {

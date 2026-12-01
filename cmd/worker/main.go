@@ -48,7 +48,11 @@ func main() {
 		Timeout:       settings.DeliveryTimeout,
 		AllowInsecure: settings.AllowInsecureURLs,
 	}, delivery.DefaultPolicy)
-	worker, err := delivery.NewWorker(delivery.NewQueueStore(pool), box, sender, delivery.WorkerConfig{
+	queue := delivery.NewQueueStoreWithConfig(pool, delivery.QueueConfig{
+		DisableMinFailures: settings.DisableMinFailures,
+		DisableAfter:       settings.DisableAfter,
+	})
+	worker, err := delivery.NewWorker(queue, box, sender, delivery.WorkerConfig{
 		Concurrency:  settings.Concurrency,
 		PollInterval: settings.PollInterval,
 		Lease:        settings.Lease,

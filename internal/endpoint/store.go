@@ -23,7 +23,9 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-const endpointColumns = `id, tenant_id, url, description, is_active, event_types, created_at, updated_at`
+const endpointColumns = `id, tenant_id, url, description, is_active, disabled_reason, disabled_at, failing_since, consecutive_failures, event_types, created_at, updated_at`
+
+const replayFailedLimit = 1000
 
 // Create inserts a live endpoint and returns the stored row. The secret column
 // is ciphertext only. A nil event type list is stored as an empty array.
@@ -83,6 +85,8 @@ func (s *Store) List(ctx context.Context, tenantID uuid.UUID, limit, offset int)
 }
 
 // Update changes only the fields whose pointers are non-nil and always sets updated_at.
+// Setting is_active=false records a manual disable. Setting is_active=true clears
+// disable metadata and resets the failure streak counters.
 func (s *Store) Update(ctx context.Context, tenantID, id uuid.UUID, url, description *string, isActive *bool, eventTypes *[]string) (Endpoint, error) {
 	sets := []string{"updated_at = now()"}
 	args := []any{tenantID, id}
@@ -95,8 +99,21 @@ func (s *Store) Update(ctx context.Context, tenantID, id uuid.UUID, url, descrip
 		sets = append(sets, fmt.Sprintf("description = $%d", len(args)))
 	}
 	if isActive != nil {
-		args = append(args, *isActive)
-		sets = append(sets, fmt.Sprintf("is_active = $%d", len(args)))
+		if *isActive {
+			sets = append(sets,
+				"is_active = true",
+				"disabled_reason = NULL",
+				"disabled_at = NULL",
+				"failing_since = NULL",
+				"consecutive_failures = 0",
+			)
+		} else {
+			sets = append(sets,
+				"is_active = false",
+				"disabled_reason = 'manual'",
+				"disabled_at = now()",
+			)
+		}
 	}
 	if eventTypes != nil {
 		args = append(args, typesOrEmpty(*eventTypes))
@@ -113,6 +130,68 @@ func (s *Store) Update(ctx context.Context, tenantID, id uuid.UUID, url, descrip
 		return Endpoint{}, wrapErr("update endpoint", err)
 	}
 	return endpoint, nil
+}
+
+// ReplayFailed resets up to 1000 failed deliveries for this live, active endpoint.
+// Oldest failures are replayed first. hasMore is true when more failed rows remain.
+func (s *Store) ReplayFailed(ctx context.Context, tenantID, endpointID uuid.UUID) (ReplayFailedResult, error) {
+	var isActive bool
+	var deleted bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT is_active, deleted_at IS NOT NULL
+		FROM endpoints
+		WHERE tenant_id = $1 AND id = $2
+	`, tenantID, endpointID).Scan(&isActive, &deleted)
+	if err != nil {
+		return ReplayFailedResult{}, wrapErr("replay failed deliveries", err)
+	}
+	if deleted {
+		return ReplayFailedResult{}, Conflict("endpoint is deleted")
+	}
+	if !isActive {
+		return ReplayFailedResult{}, Conflict("endpoint is disabled")
+	}
+
+	tag, err := s.pool.Exec(ctx, `
+		WITH candidates AS (
+			SELECT id
+			FROM deliveries
+			WHERE tenant_id = $1
+			  AND endpoint_id = $2
+			  AND status = 'failed'
+			ORDER BY completed_at ASC NULLS LAST, created_at ASC, id ASC
+			LIMIT $3
+		)
+		UPDATE deliveries AS d
+		SET status = 'pending',
+		    attempts_base = d.attempt_count,
+		    next_attempt_at = now(),
+		    lease_until = NULL,
+		    completed_at = NULL,
+		    updated_at = now()
+		FROM candidates AS c
+		WHERE d.id = c.id
+		  AND d.tenant_id = $1
+	`, tenantID, endpointID, replayFailedLimit)
+	if err != nil {
+		return ReplayFailedResult{}, fmt.Errorf("replay failed deliveries: %w", err)
+	}
+
+	var remaining int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*)::int
+		FROM deliveries
+		WHERE tenant_id = $1
+		  AND endpoint_id = $2
+		  AND status = 'failed'
+	`, tenantID, endpointID).Scan(&remaining); err != nil {
+		return ReplayFailedResult{}, fmt.Errorf("replay failed deliveries: %w", err)
+	}
+
+	return ReplayFailedResult{
+		Replayed: int(tag.RowsAffected()),
+		HasMore:  remaining > 0,
+	}, nil
 }
 
 // SoftDelete marks the tenant's live endpoint deleted. A missing or already
@@ -159,6 +238,10 @@ func scanEndpoint(row rowScanner) (Endpoint, error) {
 		&endpoint.URL,
 		&endpoint.Description,
 		&endpoint.IsActive,
+		&endpoint.DisabledReason,
+		&endpoint.DisabledAt,
+		&endpoint.FailingSince,
+		&endpoint.ConsecutiveFailures,
 		&endpoint.EventTypes,
 		&endpoint.CreatedAt,
 		&endpoint.UpdatedAt,
@@ -185,7 +268,7 @@ func wrapErr(action string, err error) error {
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return ErrConflict
+		return Conflict("endpoint already exists")
 	}
 	return fmt.Errorf("%s: %w", action, err)
 }

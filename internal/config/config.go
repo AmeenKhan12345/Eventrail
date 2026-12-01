@@ -64,20 +64,24 @@ func Load() (Config, error) {
 // WorkerSettings is the environment the delivery worker reads at startup.
 // The operator API key is not required. An empty worker setting uses the default.
 type WorkerSettings struct {
-	DatabaseURL       string
-	LogLevel          string
-	SigningSecretKey  []byte
-	AllowInsecureURLs bool
-	Concurrency       int
-	PollInterval      time.Duration
-	Lease             time.Duration
-	DeliveryTimeout   time.Duration
+	DatabaseURL        string
+	LogLevel           string
+	SigningSecretKey   []byte
+	AllowInsecureURLs  bool
+	Concurrency        int
+	PollInterval       time.Duration
+	Lease              time.Duration
+	DeliveryTimeout    time.Duration
+	DisableMinFailures int
+	DisableAfter       time.Duration
 }
 
 // LoadWorker reads the worker process settings.
 // DATABASE_URL and SIGNING_SECRET_KEY are required.
 // WORKER_CONCURRENCY defaults to 10, WORKER_POLL_INTERVAL to 1s,
 // WORKER_LEASE to 60s, and DELIVERY_TIMEOUT to 10s.
+// ENDPOINT_DISABLE_MIN_FAILURES defaults to 10.
+// ENDPOINT_DISABLE_AFTER defaults to 72h.
 func LoadWorker() (WorkerSettings, error) {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
@@ -107,15 +111,25 @@ func LoadWorker() (WorkerSettings, error) {
 	if err != nil {
 		return WorkerSettings{}, err
 	}
+	disableMinFailures, err := envInt("ENDPOINT_DISABLE_MIN_FAILURES", 10)
+	if err != nil {
+		return WorkerSettings{}, err
+	}
+	disableAfter, err := envDuration("ENDPOINT_DISABLE_AFTER", 72*time.Hour)
+	if err != nil {
+		return WorkerSettings{}, err
+	}
 	return WorkerSettings{
-		DatabaseURL:       databaseURL,
-		LogLevel:          logLevel,
-		SigningSecretKey:  signingSecretKey,
-		AllowInsecureURLs: os.Getenv("ALLOW_INSECURE_URLS") == "true",
-		Concurrency:       concurrency,
-		PollInterval:      pollInterval,
-		Lease:             lease,
-		DeliveryTimeout:   deliveryTimeout,
+		DatabaseURL:        databaseURL,
+		LogLevel:           logLevel,
+		SigningSecretKey:   signingSecretKey,
+		AllowInsecureURLs:  os.Getenv("ALLOW_INSECURE_URLS") == "true",
+		Concurrency:        concurrency,
+		PollInterval:       pollInterval,
+		Lease:              lease,
+		DeliveryTimeout:    deliveryTimeout,
+		DisableMinFailures: disableMinFailures,
+		DisableAfter:       disableAfter,
 	}, nil
 }
 

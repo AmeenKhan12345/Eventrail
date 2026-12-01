@@ -28,6 +28,7 @@ type service interface {
 	Update(ctx context.Context, tenantID, id uuid.UUID, url, description *string, isActive *bool, eventTypes *[]string) (Endpoint, error)
 	SoftDelete(ctx context.Context, tenantID, id uuid.UUID) error
 	RotateSecret(ctx context.Context, tenantID, id uuid.UUID) (Endpoint, string, error)
+	ReplayFailed(ctx context.Context, tenantID, id uuid.UUID) (ReplayFailedResult, error)
 }
 
 // Handler serves endpoint routes. The tenant id comes from the request context.
@@ -49,18 +50,28 @@ func (h *Handler) Routes() chi.Router {
 	r.Patch("/{id}", h.update)
 	r.Delete("/{id}", h.delete)
 	r.Post("/{id}/rotate-secret", h.rotate)
+	r.Post("/{id}/replay-failed", h.replayFailed)
 	return r
 }
 
 type endpointResponse struct {
-	ID          uuid.UUID `json:"id"`
-	TenantID    uuid.UUID `json:"tenant_id"`
-	URL         string    `json:"url"`
-	Description string    `json:"description"`
-	IsActive    bool      `json:"is_active"`
-	EventTypes  []string  `json:"event_types"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID                  uuid.UUID  `json:"id"`
+	TenantID            uuid.UUID  `json:"tenant_id"`
+	URL                 string     `json:"url"`
+	Description         string     `json:"description"`
+	IsActive            bool       `json:"is_active"`
+	DisabledReason      *string    `json:"disabled_reason"`
+	DisabledAt          *time.Time `json:"disabled_at"`
+	FailingSince        *time.Time `json:"failing_since"`
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	EventTypes          []string   `json:"event_types"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+type replayFailedResponse struct {
+	Replayed int  `json:"replayed"`
+	HasMore  bool `json:"has_more"`
 }
 
 type listResponse struct {
@@ -211,6 +222,26 @@ func (h *Handler) rotate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) replayFailed(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := tenantID(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.ReplayFailed(r.Context(), tenantID, id)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, replayFailedResponse{
+		Replayed: out.Replayed,
+		HasMore:  out.HasMore,
+	})
+}
+
 func tenantID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	id, ok := auth.TenantID(r.Context())
 	if !ok {
@@ -245,7 +276,12 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 		return
 	}
 	if errors.Is(err, ErrConflict) {
-		httpx.WriteError(w, http.StatusConflict, "conflict", ErrConflict.Error())
+		message := err.Error()
+		var conflict *ConflictError
+		if errors.As(err, &conflict) {
+			message = conflict.Message
+		}
+		httpx.WriteError(w, http.StatusConflict, "conflict", message)
 		return
 	}
 	slog.Error("endpoint request", "err", err, "method", r.Method, "path", r.URL.Path)
@@ -254,14 +290,18 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 
 func toResponse(endpoint Endpoint) endpointResponse {
 	return endpointResponse{
-		ID:          endpoint.ID,
-		TenantID:    endpoint.TenantID,
-		URL:         endpoint.URL,
-		Description: endpoint.Description,
-		IsActive:    endpoint.IsActive,
-		EventTypes:  eventTypesOrEmpty(endpoint.EventTypes),
-		CreatedAt:   endpoint.CreatedAt,
-		UpdatedAt:   endpoint.UpdatedAt,
+		ID:                  endpoint.ID,
+		TenantID:            endpoint.TenantID,
+		URL:                 endpoint.URL,
+		Description:         endpoint.Description,
+		IsActive:            endpoint.IsActive,
+		DisabledReason:      endpoint.DisabledReason,
+		DisabledAt:          endpoint.DisabledAt,
+		FailingSince:        endpoint.FailingSince,
+		ConsecutiveFailures: endpoint.ConsecutiveFailures,
+		EventTypes:          eventTypesOrEmpty(endpoint.EventTypes),
+		CreatedAt:           endpoint.CreatedAt,
+		UpdatedAt:           endpoint.UpdatedAt,
 	}
 }
 
