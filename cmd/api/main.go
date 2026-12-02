@@ -52,6 +52,7 @@ func main() {
 		OperatorAPIKey:    cfg.OperatorAPIKey,
 		Box:               box,
 		AllowInsecureURLs: cfg.AllowInsecureURLs,
+		CookieSecure:      cfg.CookieSecure,
 	})
 
 	server := &http.Server{

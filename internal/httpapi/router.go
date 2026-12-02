@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/AmeenKhan12345/Eventrail/internal/account"
 	"github.com/AmeenKhan12345/Eventrail/internal/auth"
 	"github.com/AmeenKhan12345/Eventrail/internal/delivery"
 	"github.com/AmeenKhan12345/Eventrail/internal/endpoint"
@@ -23,6 +24,7 @@ type Deps struct {
 	OperatorAPIKey    string
 	Box               *secrets.Box
 	AllowInsecureURLs bool
+	CookieSecure      bool
 }
 
 // NewRouter builds the API routes used by the server and the end-to-end tests.
@@ -32,9 +34,15 @@ func NewRouter(deps Deps) http.Handler {
 	events := event.NewHandler(event.NewService(event.NewStore(deps.Pool)))
 	deliveries := delivery.NewHandler(delivery.NewService(delivery.NewStore(deps.Pool)))
 	statsHandler := stats.NewHandler(stats.NewService(stats.NewStore(deps.Pool)))
+	// Limiter is per-process in-memory state for signup/login (see account.Limiter).
+	accounts := account.NewHandler(
+		account.NewService(account.NewStore(deps.Pool), account.NewLimiter()),
+		deps.CookieSecure,
+	)
 
 	router := chi.NewRouter()
 	router.Get("/healthz", healthz(deps.Pool))
+	router.Mount("/v1/auth", accounts.Routes())
 	router.Group(func(r chi.Router) {
 		r.Use(auth.Operator(deps.OperatorAPIKey))
 		r.Mount("/v1/tenants", tenants.Routes())

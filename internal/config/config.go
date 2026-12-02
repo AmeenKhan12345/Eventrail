@@ -18,13 +18,15 @@ type Config struct {
 	OperatorAPIKey    string
 	SigningSecretKey  []byte
 	AllowInsecureURLs bool
+	CookieSecure      bool
 }
 
 // Load reads PORT, DATABASE_URL, LOG_LEVEL, OPERATOR_API_KEY,
-// SIGNING_SECRET_KEY, and ALLOW_INSECURE_URLS from the environment.
+// SIGNING_SECRET_KEY, ALLOW_INSECURE_URLS, and COOKIE_SECURE from the environment.
 // DATABASE_URL, OPERATOR_API_KEY, and SIGNING_SECRET_KEY have no default:
 // a missing or invalid value is a startup error.
 // ALLOW_INSECURE_URLS is true only when the value is the exact text "true".
+// COOKIE_SECURE defaults to true; set COOKIE_SECURE=false to clear the Secure flag.
 func Load() (Config, error) {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
@@ -51,6 +53,11 @@ func Load() (Config, error) {
 		logLevel = "info"
 	}
 
+	cookieSecure := true
+	if raw, ok := os.LookupEnv("COOKIE_SECURE"); ok && raw != "" {
+		cookieSecure = raw == "true"
+	}
+
 	return Config{
 		Port:              port,
 		DatabaseURL:       databaseURL,
@@ -58,6 +65,7 @@ func Load() (Config, error) {
 		OperatorAPIKey:    operatorAPIKey,
 		SigningSecretKey:  signingSecretKey,
 		AllowInsecureURLs: os.Getenv("ALLOW_INSECURE_URLS") == "true",
+		CookieSecure:      cookieSecure,
 	}, nil
 }
 
