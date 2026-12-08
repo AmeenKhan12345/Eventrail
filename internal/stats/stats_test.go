@@ -309,7 +309,7 @@ func TestOperatorAuthRoutes(t *testing.T) {
 		r.Mount("/v1/operator/stats", handler.OperatorRoutes())
 	})
 	router.Group(func(r chi.Router) {
-		r.Use(auth.Tenant(&fakeLookup{key: auth.Key{TenantID: uuid.New(), Hash: hash}}))
+		r.Use(auth.Tenant(&fakeLookup{key: auth.Key{TenantID: uuid.New(), Hash: hash}}, auth.RejectSessions{}))
 		r.Mount("/v1/stats", handler.Routes())
 	})
 

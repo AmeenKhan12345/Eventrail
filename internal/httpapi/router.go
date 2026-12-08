@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/AmeenKhan12345/Eventrail/internal/account"
+	"github.com/AmeenKhan12345/Eventrail/internal/apikey"
 	"github.com/AmeenKhan12345/Eventrail/internal/auth"
 	"github.com/AmeenKhan12345/Eventrail/internal/delivery"
 	"github.com/AmeenKhan12345/Eventrail/internal/endpoint"
@@ -25,6 +26,7 @@ type Deps struct {
 	Box               *secrets.Box
 	AllowInsecureURLs bool
 	CookieSecure      bool
+	PublicOrigin      string
 }
 
 // NewRouter builds the API routes used by the server and the end-to-end tests.
@@ -34,11 +36,14 @@ func NewRouter(deps Deps) http.Handler {
 	events := event.NewHandler(event.NewService(event.NewStore(deps.Pool)))
 	deliveries := delivery.NewHandler(delivery.NewService(delivery.NewStore(deps.Pool)))
 	statsHandler := stats.NewHandler(stats.NewService(stats.NewStore(deps.Pool)))
+	accountStore := account.NewStore(deps.Pool)
 	// Limiter is per-process in-memory state for signup/login (see account.Limiter).
 	accounts := account.NewHandler(
-		account.NewService(account.NewStore(deps.Pool), account.NewLimiter()),
+		account.NewService(accountStore, account.NewLimiter()),
 		deps.CookieSecure,
 	)
+	apiKeys := apikey.NewHandler(apikey.NewService(apikey.NewStore(deps.Pool)))
+	authStore := auth.NewStore(deps.Pool)
 
 	router := chi.NewRouter()
 	router.Get("/healthz", healthz(deps.Pool))
@@ -49,11 +54,17 @@ func NewRouter(deps Deps) http.Handler {
 		r.Mount("/v1/operator/stats", statsHandler.OperatorRoutes())
 	})
 	router.Group(func(r chi.Router) {
-		r.Use(auth.Tenant(auth.NewStore(deps.Pool)))
+		r.Use(auth.Tenant(authStore, authStore))
+		r.Use(auth.CSRF(deps.PublicOrigin))
+		r.Get("/v1/me", accounts.Me)
 		r.Mount("/v1/endpoints", endpoints.Routes())
 		r.Mount("/v1/events", events.Routes())
 		r.Mount("/v1/deliveries", deliveries.Routes())
 		r.Mount("/v1/stats", statsHandler.Routes())
+		r.Group(func(r chi.Router) {
+			r.Use(auth.SessionOnly)
+			r.Mount("/v1/api-keys", apiKeys.Routes())
+		})
 	})
 	return router
 }

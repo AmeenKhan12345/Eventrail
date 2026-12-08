@@ -23,6 +23,20 @@ func (f *fakeLookup) GetByPrefix(context.Context, string) (Key, error) {
 	return f.key, nil
 }
 
+type fakeSessions struct {
+	user  SessionUser
+	err   error
+	calls int
+}
+
+func (f *fakeSessions) GetSessionUser(context.Context, string) (SessionUser, error) {
+	f.calls++
+	if f.err != nil {
+		return SessionUser{}, f.err
+	}
+	return f.user, nil
+}
+
 func TestTenantMiddlewareFailuresAreIdentical(t *testing.T) {
 	valid, _, hash, err := Generate()
 	if err != nil {
@@ -47,12 +61,13 @@ func TestTenantMiddlewareFailuresAreIdentical(t *testing.T) {
 		{name: "wrong secret", header: "Bearer " + valid, lookup: fakeLookup{key: Key{TenantID: tenantID, Hash: Hash(other)}}, wantCalls: 1},
 	}
 
-	baseline := callTenant(t, &fakeLookup{}, "")
+	baseline := callTenant(t, &fakeLookup{}, &fakeSessions{err: ErrNotFound}, "")
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			lookup := tt.lookup
-			rec := callTenant(t, &lookup, tt.header)
+			sessions := &fakeSessions{err: ErrNotFound}
+			rec := callTenant(t, &lookup, sessions, tt.header)
 			if lookup.calls != tt.wantCalls {
 				t.Fatalf("lookup calls = %d, want %d", lookup.calls, tt.wantCalls)
 			}
@@ -76,8 +91,11 @@ func TestTenantMiddlewareSetsTenantID(t *testing.T) {
 
 	var got uuid.UUID
 	var ok bool
-	handler := Tenant(lookup)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var principal Principal
+	var hasPrincipal bool
+	handler := Tenant(lookup, &fakeSessions{err: ErrNotFound})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, ok = TenantID(r.Context())
+		principal, hasPrincipal = PrincipalFrom(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
@@ -92,11 +110,65 @@ func TestTenantMiddlewareSetsTenantID(t *testing.T) {
 	if !ok || got != tenantID {
 		t.Fatalf("tenant id = %s, ok = %v", got, ok)
 	}
+	if !hasPrincipal || principal.Kind != KindAPIKey || principal.TenantID != tenantID || principal.UserID != nil {
+		t.Fatalf("principal = %+v", principal)
+	}
 }
 
-func callTenant(t *testing.T, lookup *fakeLookup, header string) *httptest.ResponseRecorder {
+func TestTenantMiddlewarePrefersAuthorizationOverCookie(t *testing.T) {
+	valid, _, hash, err := Generate()
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	sessions := &fakeSessions{user: SessionUser{TenantID: uuid.New(), UserID: uuid.New()}}
+	lookup := &fakeLookup{err: ErrNotFound}
+
+	handler := Tenant(lookup, sessions)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("next handler ran")
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+valid)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "session-token"})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if sessions.calls != 0 {
+		t.Fatalf("session lookup calls = %d", sessions.calls)
+	}
+	_ = hash
+}
+
+func TestTenantMiddlewareSessionAuth(t *testing.T) {
+	tenantID := uuid.MustParse("cccccccc-cccc-cccc-cccc-cccccccccccc")
+	userID := uuid.MustParse("dddddddd-dddd-dddd-dddd-dddddddddddd")
+	sessions := &fakeSessions{user: SessionUser{TenantID: tenantID, UserID: userID}}
+
+	var principal Principal
+	handler := Tenant(&fakeLookup{}, sessions)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var ok bool
+		principal, ok = PrincipalFrom(r.Context())
+		if !ok {
+			t.Fatal("missing principal")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "live-session"})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if principal.Kind != KindSession || principal.TenantID != tenantID || principal.UserID == nil || *principal.UserID != userID {
+		t.Fatalf("principal = %+v", principal)
+	}
+}
+
+func callTenant(t *testing.T, lookup *fakeLookup, sessions *fakeSessions, header string) *httptest.ResponseRecorder {
 	t.Helper()
-	handler := Tenant(lookup)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := Tenant(lookup, sessions)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("next handler ran")
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

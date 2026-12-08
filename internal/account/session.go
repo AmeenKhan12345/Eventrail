@@ -2,17 +2,16 @@ package account
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"time"
+
+	"github.com/AmeenKhan12345/Eventrail/internal/auth"
 )
 
 const (
 	sessionTokenBytes = 32
 	sessionTTL        = 14 * 24 * time.Hour
-	sessionCookieName = "eventrail_session"
 )
 
 // newSessionToken returns a base64url cookie value and the hex SHA-256 to store.
@@ -22,13 +21,11 @@ func newSessionToken() (plaintext, hash string, err error) {
 		return "", "", fmt.Errorf("session token: %w", err)
 	}
 	plaintext = base64.RawURLEncoding.EncodeToString(buf[:])
-	sum := sha256.Sum256([]byte(plaintext))
-	return plaintext, hex.EncodeToString(sum[:]), nil
+	return plaintext, auth.HashSessionToken(plaintext), nil
 }
 
 func hashSessionToken(plaintext string) string {
-	sum := sha256.Sum256([]byte(plaintext))
-	return hex.EncodeToString(sum[:])
+	return auth.HashSessionToken(plaintext)
 }
 
 func sessionExpiry(now time.Time) time.Time {

@@ -11,9 +11,14 @@ import (
 	"github.com/AmeenKhan12345/Eventrail/internal/httpx"
 )
 
-// lookup is the API-key read the middleware needs. *Store satisfies it.
-type lookup interface {
+// keyLookup is the API-key read the middleware needs.
+type keyLookup interface {
 	GetByPrefix(ctx context.Context, prefix string) (Key, error)
+}
+
+// sessionLookup loads a principal from a hashed session cookie.
+type sessionLookup interface {
+	GetSessionUser(ctx context.Context, tokenHash string) (SessionUser, error)
 }
 
 type tenantIDKey struct{}
@@ -24,26 +29,56 @@ func TenantID(ctx context.Context) (uuid.UUID, bool) {
 	return id, ok
 }
 
-// Tenant authenticates a tenant API key. Every failure writes the same 401.
-// The key is never logged, and last_used_at is not updated.
-func Tenant(keys lookup) func(http.Handler) http.Handler {
+// Tenant authenticates either a Bearer API key or the session cookie.
+// If Authorization is present, only the API key path runs (no cookie fallback).
+// Every failure writes the same 401. Keys and cookies are never logged.
+func Tenant(keys keyLookup, sessions sessionLookup) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			plaintext := bearerToken(r.Header.Get("Authorization"))
-			prefix, err := Parse(plaintext)
-			if err != nil {
+			if r.Header.Get("Authorization") != "" {
+				principal, ok := authenticateAPIKey(r.Context(), keys, r.Header.Get("Authorization"))
+				if !ok {
+					unauthorized(w)
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), principal)))
+				return
+			}
+
+			principal, ok := authenticateSession(r.Context(), sessions, r)
+			if !ok {
 				unauthorized(w)
 				return
 			}
-			record, err := keys.GetByPrefix(r.Context(), prefix)
-			if err != nil || record.Revoked || !sameHash(record.Hash, plaintext) {
-				unauthorized(w)
-				return
-			}
-			ctx := context.WithValue(r.Context(), tenantIDKey{}, record.TenantID)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), principal)))
 		})
 	}
+}
+
+func authenticateAPIKey(ctx context.Context, keys keyLookup, header string) (Principal, bool) {
+	plaintext := bearerToken(header)
+	prefix, err := Parse(plaintext)
+	if err != nil {
+		return Principal{}, false
+	}
+	record, err := keys.GetByPrefix(ctx, prefix)
+	if err != nil || record.Revoked || !sameHash(record.Hash, plaintext) {
+		return Principal{}, false
+	}
+	return Principal{TenantID: record.TenantID, Kind: KindAPIKey}, true
+}
+
+func authenticateSession(ctx context.Context, sessions sessionLookup, r *http.Request) (Principal, bool) {
+	c, err := r.Cookie(SessionCookieName)
+	if err != nil || c.Value == "" {
+		return Principal{}, false
+	}
+	user, err := sessions.GetSessionUser(ctx, HashSessionToken(c.Value))
+	if err != nil {
+		return Principal{}, false
+	}
+	userID := user.UserID
+	return Principal{TenantID: user.TenantID, UserID: &userID, Kind: KindSession}, true
 }
 
 func unauthorized(w http.ResponseWriter) {

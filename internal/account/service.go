@@ -30,6 +30,8 @@ type store interface {
 	CreateSession(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt time.Time, userAgent string) (Session, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash string) (Session, error)
 	DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error
+	GetTenant(ctx context.Context, id uuid.UUID) (Tenant, error)
+	GetUserByID(ctx context.Context, tenantID, userID uuid.UUID) (User, error)
 }
 
 // limiterGate is the rate-limit surface the service needs. *Limiter satisfies it.

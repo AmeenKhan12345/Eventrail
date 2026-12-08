@@ -19,14 +19,17 @@ type Config struct {
 	SigningSecretKey  []byte
 	AllowInsecureURLs bool
 	CookieSecure      bool
+	PublicOrigin      string
 }
 
 // Load reads PORT, DATABASE_URL, LOG_LEVEL, OPERATOR_API_KEY,
-// SIGNING_SECRET_KEY, ALLOW_INSECURE_URLS, and COOKIE_SECURE from the environment.
+// SIGNING_SECRET_KEY, ALLOW_INSECURE_URLS, COOKIE_SECURE, and PUBLIC_ORIGIN
+// from the environment.
 // DATABASE_URL, OPERATOR_API_KEY, and SIGNING_SECRET_KEY have no default:
 // a missing or invalid value is a startup error.
 // ALLOW_INSECURE_URLS is true only when the value is the exact text "true".
 // COOKIE_SECURE defaults to true; set COOKIE_SECURE=false to clear the Secure flag.
+// PUBLIC_ORIGIN is the allowed Origin for cookie CSRF checks (e.g. https://app.example.com).
 func Load() (Config, error) {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
@@ -66,6 +69,7 @@ func Load() (Config, error) {
 		SigningSecretKey:  signingSecretKey,
 		AllowInsecureURLs: os.Getenv("ALLOW_INSECURE_URLS") == "true",
 		CookieSecure:      cookieSecure,
+		PublicOrigin:      os.Getenv("PUBLIC_ORIGIN"),
 	}, nil
 }
 

@@ -110,7 +110,7 @@ func TestLoginSuccessCookie(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
 	}
-	cookie := firstCookie(t, rec, sessionCookieName)
+	cookie := firstCookie(t, rec, auth.SessionCookieName)
 	if !cookie.HttpOnly || cookie.Path != "/" || cookie.SameSite != http.SameSiteLaxMode || !cookie.Secure {
 		t.Fatalf("cookie = %+v", cookie)
 	}
@@ -170,7 +170,7 @@ func TestLogoutDeletesSession(t *testing.T) {
 	out := mustSignup(t, svc, "out@example.com", "password123", "Co")
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/auth/logout", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: out.Token})
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: out.Token})
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
@@ -180,7 +180,7 @@ func TestLogoutDeletesSession(t *testing.T) {
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("lookup after logout: %v", err)
 	}
-	cleared := firstCookie(t, rec, sessionCookieName)
+	cleared := firstCookie(t, rec, auth.SessionCookieName)
 	if cleared.MaxAge >= 0 && cleared.Value != "" {
 		t.Fatalf("cookie not cleared: %+v", cleared)
 	}

@@ -62,6 +62,8 @@ func TestMain(m *testing.M) {
 		OperatorAPIKey:    operatorKey,
 		Box:               box,
 		AllowInsecureURLs: false,
+		CookieSecure:      false,
+		PublicOrigin:      "http://localhost:3000",
 	})
 
 	code := m.Run()

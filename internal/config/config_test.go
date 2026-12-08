@@ -46,12 +46,12 @@ func TestLoad(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{"DATABASE_URL": "postgres://localhost/webhooks", "OPERATOR_API_KEY": "operator-key", "SIGNING_SECRET_KEY": signingKeyB64, "PORT": "", "LOG_LEVEL": ""},
-			want: Config{Port: "8080", DatabaseURL: "postgres://localhost/webhooks", LogLevel: "info", OperatorAPIKey: "operator-key", SigningSecretKey: signingKey, CookieSecure: true},
+			want: Config{Port: "8080", DatabaseURL: "postgres://localhost/webhooks", LogLevel: "info", OperatorAPIKey: "operator-key", SigningSecretKey: signingKey, CookieSecure: true, PublicOrigin: ""},
 		},
 		{
 			name: "overrides",
-			env:  map[string]string{"DATABASE_URL": "postgres://db/app", "OPERATOR_API_KEY": "other-key", "SIGNING_SECRET_KEY": signingKeyB64, "PORT": "9090", "LOG_LEVEL": "debug", "ALLOW_INSECURE_URLS": "true", "COOKIE_SECURE": "false"},
-			want: Config{Port: "9090", DatabaseURL: "postgres://db/app", LogLevel: "debug", OperatorAPIKey: "other-key", SigningSecretKey: signingKey, AllowInsecureURLs: true, CookieSecure: false},
+			env:  map[string]string{"DATABASE_URL": "postgres://db/app", "OPERATOR_API_KEY": "other-key", "SIGNING_SECRET_KEY": signingKeyB64, "PORT": "9090", "LOG_LEVEL": "debug", "ALLOW_INSECURE_URLS": "true", "COOKIE_SECURE": "false", "PUBLIC_ORIGIN": "http://localhost:3000"},
+			want: Config{Port: "9090", DatabaseURL: "postgres://db/app", LogLevel: "debug", OperatorAPIKey: "other-key", SigningSecretKey: signingKey, AllowInsecureURLs: true, CookieSecure: false, PublicOrigin: "http://localhost:3000"},
 		},
 	}
 
@@ -62,6 +62,9 @@ func TestLoad(t *testing.T) {
 			}
 			if _, ok := tt.env["COOKIE_SECURE"]; !ok {
 				tt.env["COOKIE_SECURE"] = ""
+			}
+			if _, ok := tt.env["PUBLIC_ORIGIN"]; !ok {
+				tt.env["PUBLIC_ORIGIN"] = ""
 			}
 			for key, value := range tt.env {
 				t.Setenv(key, value)
@@ -202,5 +205,6 @@ func equalConfig(got, want Config) bool {
 		got.OperatorAPIKey == want.OperatorAPIKey &&
 		got.AllowInsecureURLs == want.AllowInsecureURLs &&
 		got.CookieSecure == want.CookieSecure &&
+		got.PublicOrigin == want.PublicOrigin &&
 		bytes.Equal(got.SigningSecretKey, want.SigningSecretKey)
 }

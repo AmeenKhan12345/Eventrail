@@ -53,6 +53,7 @@ func main() {
 		Box:               box,
 		AllowInsecureURLs: cfg.AllowInsecureURLs,
 		CookieSecure:      cfg.CookieSecure,
+		PublicOrigin:      cfg.PublicOrigin,
 	})
 
 	server := &http.Server{

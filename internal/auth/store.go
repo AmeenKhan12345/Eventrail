@@ -10,17 +10,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ErrNotFound is returned when no API key has this prefix.
-var ErrNotFound = errors.New("api key not found")
+// ErrNotFound is returned when no API key has this prefix, or no live session matches.
+var ErrNotFound = errors.New("not found")
 
-// Key is the stored material needed to authenticate a tenant.
+// Key is the stored material needed to authenticate a tenant API key.
 type Key struct {
 	TenantID uuid.UUID
 	Hash     string
 	Revoked  bool
 }
 
-// Store reads API keys. The caller owns the pool.
+// SessionUser is a live session joined to an enabled user.
+type SessionUser struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+}
+
+// Store reads API keys and sessions. The caller owns the pool.
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -44,6 +50,23 @@ func (s *Store) GetByPrefix(ctx context.Context, prefix string) (Key, error) {
 	return key, nil
 }
 
+// GetSessionUser loads an unexpired session whose user is not disabled.
+func (s *Store) GetSessionUser(ctx context.Context, tokenHash string) (SessionUser, error) {
+	var out SessionUser
+	err := s.pool.QueryRow(ctx, `
+		SELECT u.tenant_id, u.id
+		FROM sessions AS s
+		JOIN users AS u ON u.id = s.user_id
+		WHERE s.token_hash = $1
+		  AND s.expires_at > now()
+		  AND u.disabled_at IS NULL
+	`, tokenHash).Scan(&out.TenantID, &out.UserID)
+	if err != nil {
+		return SessionUser{}, wrapErr(err)
+	}
+	return out, nil
+}
+
 func wrapErr(err error) error {
 	if err == nil {
 		return nil
@@ -51,5 +74,5 @@ func wrapErr(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
-	return fmt.Errorf("get api key: %w", err)
+	return fmt.Errorf("auth store: %w", err)
 }

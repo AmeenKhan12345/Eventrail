@@ -83,7 +83,7 @@ func deliveryRequest(t *testing.T, tenantID uuid.UUID, svc service, path string)
 	rec := httptest.NewRecorder()
 	router := chi.NewRouter()
 	router.Group(func(r chi.Router) {
-		r.Use(auth.Tenant(&fakeLookup{key: auth.Key{TenantID: tenantID, Hash: hash}}))
+		r.Use(auth.Tenant(&fakeLookup{key: auth.Key{TenantID: tenantID, Hash: hash}}, auth.RejectSessions{}))
 		r.Mount("/v1/deliveries", NewHandler(svc).Routes())
 	})
 	router.ServeHTTP(rec, req)

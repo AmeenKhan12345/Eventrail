@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/AmeenKhan12345/Eventrail/internal/auth"
 	"github.com/AmeenKhan12345/Eventrail/internal/httpx"
 )
 
@@ -23,6 +24,7 @@ type service interface {
 	Signup(ctx context.Context, email, password, tenantName, userAgent, remoteIP string) (SignupResult, error)
 	Login(ctx context.Context, email, password, userAgent, remoteIP string) (LoginResult, error)
 	Logout(ctx context.Context, token string) error
+	Me(ctx context.Context, principal auth.Principal) (MeResult, error)
 }
 
 // Handler serves account auth routes.
@@ -117,7 +119,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	token := ""
-	if c, err := r.Cookie(sessionCookieName); err == nil {
+	if c, err := r.Cookie(auth.SessionCookieName); err == nil {
 		token = c.Value
 	}
 	if err := h.svc.Logout(r.Context(), token); err != nil {
@@ -130,7 +132,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) setSessionCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     auth.SessionCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(sessionTTL.Seconds()),
@@ -142,7 +144,7 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, token string) {
 
 func (h *Handler) clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     auth.SessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,

@@ -265,7 +265,7 @@ func request(t *testing.T, tenantID uuid.UUID, svc service, method, path, body s
 
 	router := chi.NewRouter()
 	router.Group(func(r chi.Router) {
-		r.Use(auth.Tenant(&fakeLookup{key: auth.Key{TenantID: tenantID, Hash: hash}}))
+		r.Use(auth.Tenant(&fakeLookup{key: auth.Key{TenantID: tenantID, Hash: hash}}, auth.RejectSessions{}))
 		r.Mount("/v1/endpoints", NewHandler(svc).Routes())
 	})
 	router.ServeHTTP(rec, req)
