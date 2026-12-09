@@ -1,0 +1,1 @@
+DROP INDEX deliveries_tenant_id_event_id_created_at_id_idx;

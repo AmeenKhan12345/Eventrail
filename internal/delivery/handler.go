@@ -44,16 +44,20 @@ func (h *Handler) Routes() chi.Router {
 }
 
 type deliveryResponse struct {
-	ID            uuid.UUID  `json:"id"`
-	EventID       uuid.UUID  `json:"event_id"`
-	EndpointID    uuid.UUID  `json:"endpoint_id"`
-	Status        string     `json:"status"`
-	AttemptCount  int        `json:"attempt_count"`
-	AttemptsBase  int        `json:"attempts_base"`
-	NextAttemptAt time.Time  `json:"next_attempt_at"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	CompletedAt   *time.Time `json:"completed_at,omitempty"`
+	ID               uuid.UUID  `json:"id"`
+	EventID          uuid.UUID  `json:"event_id"`
+	EndpointID       uuid.UUID  `json:"endpoint_id"`
+	Status           string     `json:"status"`
+	AttemptCount     int        `json:"attempt_count"`
+	AttemptsBase     int        `json:"attempts_base"`
+	NextAttemptAt    time.Time  `json:"next_attempt_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	CompletedAt      *time.Time `json:"completed_at,omitempty"`
+	EventType        string     `json:"event_type"`
+	EndpointURL      string     `json:"endpoint_url"`
+	EndpointIsActive bool       `json:"endpoint_is_active"`
+	EndpointDeleted  bool       `json:"endpoint_deleted"`
 }
 
 type attemptResponse struct {
@@ -189,16 +193,20 @@ func listFilterFromQuery(r *http.Request) (ListFilter, error) {
 
 func toDeliveryResponse(d Delivery) deliveryResponse {
 	return deliveryResponse{
-		ID:            d.ID,
-		EventID:       d.EventID,
-		EndpointID:    d.EndpointID,
-		Status:        d.Status,
-		AttemptCount:  d.AttemptCount,
-		AttemptsBase:  d.AttemptsBase,
-		NextAttemptAt: d.NextAttemptAt,
-		CreatedAt:     d.CreatedAt,
-		UpdatedAt:     d.UpdatedAt,
-		CompletedAt:   d.CompletedAt,
+		ID:               d.ID,
+		EventID:          d.EventID,
+		EndpointID:       d.EndpointID,
+		Status:           d.Status,
+		AttemptCount:     d.AttemptCount,
+		AttemptsBase:     d.AttemptsBase,
+		NextAttemptAt:    d.NextAttemptAt,
+		CreatedAt:        d.CreatedAt,
+		UpdatedAt:        d.UpdatedAt,
+		CompletedAt:      d.CompletedAt,
+		EventType:        d.EventType,
+		EndpointURL:      d.EndpointURL,
+		EndpointIsActive: d.EndpointActive,
+		EndpointDeleted:  d.EndpointDeleted,
 	}
 }
 

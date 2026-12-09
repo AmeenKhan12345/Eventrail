@@ -65,6 +65,7 @@ type Delivery struct {
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	CompletedAt     *time.Time
+	EventType       string
 	EndpointURL     string
 	EndpointActive  bool
 	EndpointDeleted bool

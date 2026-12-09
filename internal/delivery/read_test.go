@@ -35,6 +35,16 @@ func TestDeliveryReadIsolationAndFilters(t *testing.T) {
 	if len(page.Deliveries) != 3 || containsDelivery(page.Deliveries, dForeign) {
 		t.Fatalf("list = %+v", idsOf(page.Deliveries))
 	}
+	byID := map[uuid.UUID]Delivery{}
+	for _, d := range page.Deliveries {
+		byID[d.ID] = d
+	}
+	if got := byID[dPending]; got.EventType != "order.created" || got.EndpointURL != "https://example.com/a1" || !got.EndpointActive || got.EndpointDeleted {
+		t.Fatalf("enriched pending = %+v", got)
+	}
+	if got := byID[dOtherEvent]; got.EventType != "invoice.paid" || got.EndpointURL != "https://example.com/a1" {
+		t.Fatalf("enriched other event = %+v", got)
+	}
 
 	byStatus, err := svc.List(context.Background(), a, ListFilter{Status: "failed"}, "", 20)
 	if err != nil || len(byStatus.Deliveries) != 1 || byStatus.Deliveries[0].ID != dFailed {
@@ -123,6 +133,12 @@ func TestDeliveryDetailIncludesAttempts(t *testing.T) {
 	}
 	if detail.Delivery.Status != "failed" || len(detail.Attempts) != 2 {
 		t.Fatalf("detail = %+v", detail)
+	}
+	if detail.Delivery.EventType != "order.created" || detail.Delivery.EndpointURL != "https://example.com/hook" {
+		t.Fatalf("detail enrichment = %+v", detail.Delivery)
+	}
+	if !detail.Delivery.EndpointActive || detail.Delivery.EndpointDeleted {
+		t.Fatalf("detail endpoint flags = %+v", detail.Delivery)
 	}
 	if detail.Attempts[0].AttemptNumber != 1 || detail.Attempts[1].AttemptNumber != 2 {
 		t.Fatalf("attempts = %+v", detail.Attempts)

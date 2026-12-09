@@ -24,14 +24,15 @@ func NewStore(pool *pgxpool.Pool) *Store {
 const deliveryColumns = `
 	d.id, d.tenant_id, d.event_id, d.endpoint_id, d.status, d.attempt_count, d.attempts_base,
 	d.next_attempt_at, d.created_at, d.updated_at, d.completed_at,
-	ep.url, ep.is_active, ep.deleted_at IS NOT NULL
+	e.event_type, ep.url, ep.is_active, ep.deleted_at IS NOT NULL
 `
 
-// Get loads one delivery for this tenant, with the endpoint's current URL and flags.
+// Get loads one delivery for this tenant, with event type and endpoint flags.
 func (s *Store) Get(ctx context.Context, tenantID, id uuid.UUID) (Delivery, error) {
 	delivery, err := scanDelivery(s.pool.QueryRow(ctx, `
 		SELECT `+deliveryColumns+`
 		FROM deliveries AS d
+		JOIN events AS e ON e.id = d.event_id AND e.tenant_id = d.tenant_id
 		JOIN endpoints AS ep ON ep.id = d.endpoint_id AND ep.tenant_id = d.tenant_id
 		WHERE d.id = $1 AND d.tenant_id = $2
 	`, id, tenantID))
@@ -81,43 +82,53 @@ func (s *Store) Replay(ctx context.Context, tenantID, id uuid.UUID) (bool, error
 	return tag.RowsAffected() > 0, nil
 }
 
-const listDeliveryColumns = `
-	id, tenant_id, event_id, endpoint_id, status, attempt_count, attempts_base,
-	next_attempt_at, created_at, updated_at, completed_at
-`
-
 // List returns deliveries for this tenant, newest first, after an optional cursor.
 // limitPlusOne should be the page size plus one.
+//
+// The keyset page is taken from deliveries alone (indexed), then events and
+// endpoints are joined only for that small page — so wide joins never scan
+// the whole history table.
 func (s *Store) List(ctx context.Context, tenantID uuid.UUID, filter ListFilter, createdAt time.Time, id uuid.UUID, limitPlusOne int) ([]Delivery, error) {
-	query := `
-		SELECT ` + listDeliveryColumns + `
+	pageQuery := `
+		SELECT id, tenant_id, event_id, endpoint_id, status, attempt_count, attempts_base,
+		       next_attempt_at, created_at, updated_at, completed_at
 		FROM deliveries
 		WHERE tenant_id = $1
 	`
 	args := []any{tenantID}
 	arg := 2
 	if filter.Status != "" {
-		query += fmt.Sprintf(` AND status = $%d`, arg)
+		pageQuery += fmt.Sprintf(` AND status = $%d`, arg)
 		args = append(args, filter.Status)
 		arg++
 	}
 	if filter.EndpointID != uuid.Nil {
-		query += fmt.Sprintf(` AND endpoint_id = $%d`, arg)
+		pageQuery += fmt.Sprintf(` AND endpoint_id = $%d`, arg)
 		args = append(args, filter.EndpointID)
 		arg++
 	}
 	if filter.EventID != uuid.Nil {
-		query += fmt.Sprintf(` AND event_id = $%d`, arg)
+		pageQuery += fmt.Sprintf(` AND event_id = $%d`, arg)
 		args = append(args, filter.EventID)
 		arg++
 	}
 	if id != uuid.Nil {
-		query += fmt.Sprintf(` AND (created_at, id) < ($%d, $%d)`, arg, arg+1)
+		pageQuery += fmt.Sprintf(` AND (created_at, id) < ($%d, $%d)`, arg, arg+1)
 		args = append(args, createdAt, id)
 		arg += 2
 	}
-	query += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d`, arg)
+	pageQuery += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d`, arg)
 	args = append(args, limitPlusOne)
+
+	query := `
+		SELECT p.id, p.tenant_id, p.event_id, p.endpoint_id, p.status, p.attempt_count, p.attempts_base,
+		       p.next_attempt_at, p.created_at, p.updated_at, p.completed_at,
+		       e.event_type, ep.url, ep.is_active, ep.deleted_at IS NOT NULL
+		FROM (` + pageQuery + `) AS p
+		JOIN events AS e ON e.id = p.event_id AND e.tenant_id = p.tenant_id
+		JOIN endpoints AS ep ON ep.id = p.endpoint_id AND ep.tenant_id = p.tenant_id
+		ORDER BY p.created_at DESC, p.id DESC
+	`
 
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -127,7 +138,7 @@ func (s *Store) List(ctx context.Context, tenantID uuid.UUID, filter ListFilter,
 
 	var out []Delivery
 	for rows.Next() {
-		delivery, err := scanListDelivery(rows)
+		delivery, err := scanDelivery(rows)
 		if err != nil {
 			return nil, fmt.Errorf("list deliveries: %w", err)
 		}
@@ -177,24 +188,6 @@ func (s *Store) ListAttempts(ctx context.Context, tenantID, deliveryID uuid.UUID
 	return out, nil
 }
 
-func scanListDelivery(row rowScanner) (Delivery, error) {
-	var delivery Delivery
-	err := row.Scan(
-		&delivery.ID,
-		&delivery.TenantID,
-		&delivery.EventID,
-		&delivery.EndpointID,
-		&delivery.Status,
-		&delivery.AttemptCount,
-		&delivery.AttemptsBase,
-		&delivery.NextAttemptAt,
-		&delivery.CreatedAt,
-		&delivery.UpdatedAt,
-		&delivery.CompletedAt,
-	)
-	return delivery, err
-}
-
 type rowScanner interface {
 	Scan(dest ...any) error
 }
@@ -213,6 +206,7 @@ func scanDelivery(row rowScanner) (Delivery, error) {
 		&delivery.CreatedAt,
 		&delivery.UpdatedAt,
 		&delivery.CompletedAt,
+		&delivery.EventType,
 		&delivery.EndpointURL,
 		&delivery.EndpointActive,
 		&delivery.EndpointDeleted,
