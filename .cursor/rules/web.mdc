@@ -1,0 +1,29 @@
+---
+alwaysApply: true
+---
+
+Frontend rules for the Eventrail dashboard (web/):
+- React 18, TypeScript (strict), Vite, Tailwind, React Router, TanStack
+  Query for ALL server state (useInfiniteQuery for cursor pagination),
+  Recharts for charts.
+- No `any`. API response types live in src/api/types.ts and must match
+  the backend JSON exactly (snake_case): read the Go handler response
+  structs instead of guessing field names.
+- Authentication is a server-set HttpOnly session cookie. The frontend
+  never reads, stores or sends the session token itself. Nothing
+  sensitive goes in localStorage, sessionStorage, cookies written by JS, or
+  URLs. Auth state comes from GET /v1/me.
+- All HTTP goes through src/api/client.ts: same-origin credentials, header
+  X-Requested-With: eventrail on every request, JSON parsing, a typed
+  ApiError (status, message), and a 401 on a protected call resets auth
+  state to anonymous.
+- On logout, clear the entire TanStack Query cache so no data survives
+  into the next session.
+- One-time secrets (endpoint signing secret, newly created API key) are
+  shown in a modal with a copy button and a warning, held only in component
+  state, and cleared when the modal closes.
+- Render every server-provided string (error_text, response_excerpt,
+  payloads, URLs, descriptions) as text. Never use dangerouslySetInnerHTML.
+- Every data view has loading, empty and error states.
+- Small single-purpose components. After each change, explain the
+  non-obvious decisions. Do not add features I did not ask for.

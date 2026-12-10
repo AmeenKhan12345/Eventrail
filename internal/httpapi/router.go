@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,6 +19,7 @@ import (
 	"github.com/AmeenKhan12345/Eventrail/internal/secrets"
 	"github.com/AmeenKhan12345/Eventrail/internal/stats"
 	"github.com/AmeenKhan12345/Eventrail/internal/tenant"
+	"github.com/AmeenKhan12345/Eventrail/web"
 )
 
 // Deps are the runtime values the routes need.
@@ -27,6 +30,9 @@ type Deps struct {
 	AllowInsecureURLs bool
 	CookieSecure      bool
 	PublicOrigin      string
+	// DashboardFS overrides the embedded Vite build (tests inject a fake FS).
+	// When nil, the API serves web.Dist().
+	DashboardFS fs.FS
 }
 
 // NewRouter builds the API routes used by the server and the end-to-end tests.
@@ -44,6 +50,12 @@ func NewRouter(deps Deps) http.Handler {
 	)
 	apiKeys := apikey.NewHandler(apikey.NewService(apikey.NewStore(deps.Pool)))
 	authStore := auth.NewStore(deps.Pool)
+
+	dashboardFS := deps.DashboardFS
+	if dashboardFS == nil {
+		dashboardFS = web.Dist()
+	}
+	dash := newDashboard(dashboardFS, deps.CookieSecure)
 
 	router := chi.NewRouter()
 	router.Get("/healthz", healthz(deps.Pool))
@@ -66,7 +78,31 @@ func NewRouter(deps Deps) http.Handler {
 			r.Mount("/v1/api-keys", apiKeys.Routes())
 		})
 	})
+
+	// Unknown /v1 paths stay JSON 404. Other GETs fall through to the SPA.
+	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if isAPIPath(r.URL.Path) {
+			httpx.WriteError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			httpx.WriteError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		dash.ServeHTTP(w, r)
+	})
+	router.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		if isAPIPath(r.URL.Path) {
+			httpx.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+			return
+		}
+		httpx.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	})
 	return router
+}
+
+func isAPIPath(p string) bool {
+	return p == "/v1" || strings.HasPrefix(p, "/v1/")
 }
 
 func healthz(pool *pgxpool.Pool) http.HandlerFunc {

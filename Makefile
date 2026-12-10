@@ -1,4 +1,4 @@
-.PHONY: migrate-up migrate-down create-test-db test run-worker
+.PHONY: migrate-up migrate-down create-test-db test run-worker web-dev web-build web-test build
 
 # Apply every migration that has not run yet. Requires DATABASE_URL.
 migrate-up:
@@ -20,3 +20,19 @@ test:
 # Start the delivery worker. Requires DATABASE_URL and SIGNING_SECRET_KEY.
 run-worker:
 	go run ./cmd/worker
+
+# Dashboard (web/) — Vite proxies /v1 to VITE_API_TARGET (default http://localhost:8080).
+web-dev:
+	cd web && npm run dev
+
+web-build:
+	cd web && npm run build
+
+web-test:
+	cd web && npm test
+
+# Build the Vite UI then the API and worker binaries. The API embeds web/dist.
+build: web-build
+	mkdir -p bin
+	go build -o bin/api ./cmd/api
+	go build -o bin/worker ./cmd/worker
