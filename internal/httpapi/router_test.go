@@ -155,25 +155,28 @@ func TestAuthBoundaries(t *testing.T) {
 	}
 
 	tests := []struct {
-		name  string
-		token string
-		path  string
+		name      string
+		token     string
+		path      string
+		status    int
+		errorCode string
 	}{
-		{name: "no key", path: "/v1/endpoints"},
-		{name: "malformed key", token: "nope", path: "/v1/endpoints"},
-		{name: "unknown key", token: unknown, path: "/v1/endpoints"},
-		{name: "operator key on endpoints", token: operatorKey, path: "/v1/endpoints"},
-		{name: "tenant key on tenants", token: tenant.APIKey, path: "/v1/tenants"},
-		{name: "revoked key", token: revoked.APIKey, path: "/v1/endpoints"},
+		{name: "no key", path: "/v1/endpoints", status: http.StatusUnauthorized, errorCode: "unauthorized"},
+		{name: "malformed key", token: "nope", path: "/v1/endpoints", status: http.StatusUnauthorized, errorCode: "unauthorized"},
+		{name: "unknown key", token: unknown, path: "/v1/endpoints", status: http.StatusUnauthorized, errorCode: "unauthorized"},
+		{name: "operator key on endpoints", token: operatorKey, path: "/v1/endpoints", status: http.StatusUnauthorized, errorCode: "unauthorized"},
+		// Valid tenant keys are authenticated but not operators.
+		{name: "tenant key on tenants", token: tenant.APIKey, path: "/v1/tenants", status: http.StatusForbidden, errorCode: "forbidden"},
+		{name: "revoked key", token: revoked.APIKey, path: "/v1/endpoints", status: http.StatusUnauthorized, errorCode: "unauthorized"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := do(t, http.MethodGet, tt.path, tt.token, "")
-			if rec.Code != http.StatusUnauthorized {
+			if rec.Code != tt.status {
 				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 			}
 			body := decode[httpx.ErrorBody](t, rec)
-			if body.Error.Code != "unauthorized" {
+			if body.Error.Code != tt.errorCode {
 				t.Fatalf("code = %q, body = %s", body.Error.Code, rec.Body.String())
 			}
 		})

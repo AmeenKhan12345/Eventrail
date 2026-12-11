@@ -72,9 +72,10 @@ func (s *Service) Me(ctx context.Context, principal auth.Principal) (MeResult, e
 }
 
 type meUserResponse struct {
-	ID    uuid.UUID `json:"id"`
-	Email string    `json:"email"`
-	Role  string    `json:"role"`
+	ID         uuid.UUID `json:"id"`
+	Email      string    `json:"email"`
+	Role       string    `json:"role"`
+	IsOperator bool      `json:"is_operator"`
 }
 
 type meTenantResponse struct {
@@ -85,9 +86,10 @@ type meTenantResponse struct {
 }
 
 type meResponse struct {
-	Auth   string           `json:"auth"`
-	Tenant meTenantResponse `json:"tenant"`
-	User   *meUserResponse  `json:"user"`
+	Auth       string           `json:"auth"`
+	IsOperator bool             `json:"is_operator"`
+	Tenant     meTenantResponse `json:"tenant"`
+	User       *meUserResponse  `json:"user"`
 }
 
 // Me handles GET /v1/me for either principal kind.
@@ -112,10 +114,12 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	if out.User != nil {
+		body.IsOperator = out.User.IsOperator
 		body.User = &meUserResponse{
-			ID:    out.User.ID,
-			Email: out.User.Email,
-			Role:  out.User.Role,
+			ID:         out.User.ID,
+			Email:      out.User.Email,
+			Role:       out.User.Role,
+			IsOperator: out.User.IsOperator,
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, body)

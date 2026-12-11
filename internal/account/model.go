@@ -77,6 +77,7 @@ type User struct {
 	TenantID    uuid.UUID
 	Email       string
 	Role        string
+	IsOperator  bool
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	LastLoginAt *time.Time

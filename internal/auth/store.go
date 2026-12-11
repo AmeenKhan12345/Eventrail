@@ -67,6 +67,22 @@ func (s *Store) GetSessionUser(ctx context.Context, tokenHash string) (SessionUs
 	return out, nil
 }
 
+// UserIsOperator returns the current users.is_operator flag for a live user id.
+// OperatorAccess calls this on every request so demotion takes effect immediately.
+func (s *Store) UserIsOperator(ctx context.Context, userID uuid.UUID) (bool, error) {
+	var isOperator bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT is_operator
+		FROM users
+		WHERE id = $1
+		  AND disabled_at IS NULL
+	`, userID).Scan(&isOperator)
+	if err != nil {
+		return false, wrapErr(err)
+	}
+	return isOperator, nil
+}
+
 func wrapErr(err error) error {
 	if err == nil {
 		return nil

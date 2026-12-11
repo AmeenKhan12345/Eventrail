@@ -33,6 +33,7 @@ export function jsonResponse(status: number, body: unknown, headers?: HeadersIni
 
 export const meAuthenticated = {
   auth: 'session',
+  is_operator: false,
   tenant: {
     id: '11111111-1111-1111-1111-111111111111',
     name: 'Acme',
@@ -43,5 +44,6 @@ export const meAuthenticated = {
     id: '22222222-2222-2222-2222-222222222222',
     email: 'owner@example.com',
     role: 'owner',
+    is_operator: false,
   },
 }

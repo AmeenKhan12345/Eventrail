@@ -22,7 +22,7 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-const userColumns = `id, tenant_id, email, role, created_at, updated_at, last_login_at, disabled_at`
+const userColumns = `id, tenant_id, email, role, is_operator, created_at, updated_at, last_login_at, disabled_at`
 
 // CreateOwnerWithTenant inserts a tenant and its owner user in one transaction.
 // A duplicate email rolls everything back so no tenant row remains.
@@ -72,6 +72,7 @@ func (s *Store) GetByEmail(ctx context.Context, email string) (User, string, err
 		&user.TenantID,
 		&user.Email,
 		&user.Role,
+		&user.IsOperator,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&user.LastLoginAt,
@@ -170,12 +171,29 @@ func scanUser(row rowScanner) (User, error) {
 		&user.TenantID,
 		&user.Email,
 		&user.Role,
+		&user.IsOperator,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&user.LastLoginAt,
 		&user.DisabledAt,
 	)
 	return user, err
+}
+
+// SetOperatorByEmail sets users.is_operator for the normalized email.
+// Returns ErrNotFound when no user has that email.
+func (s *Store) SetOperatorByEmail(ctx context.Context, email string, isOperator bool) (User, error) {
+	user, err := scanUser(s.pool.QueryRow(ctx, `
+		UPDATE users
+		SET is_operator = $2,
+		    updated_at = now()
+		WHERE email = $1
+		RETURNING `+userColumns,
+		email, isOperator))
+	if err != nil {
+		return User{}, wrapErr("set operator", err)
+	}
+	return user, nil
 }
 
 func wrapErr(action string, err error) error {

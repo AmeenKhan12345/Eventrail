@@ -3,6 +3,7 @@ export type MeUser = {
   id: string
   email: string
   role: string
+  is_operator: boolean
 }
 
 export type MeTenant = {
@@ -14,6 +15,7 @@ export type MeTenant = {
 
 export type MeResponse = {
   auth: string
+  is_operator: boolean
   tenant: MeTenant
   user: MeUser | null
 }
@@ -254,4 +256,43 @@ export type IngestEventResponse = {
   type: string
   created_at: string
   deliveries_created: number
+}
+
+/** One entry in operator queue top list — matches stats.TenantBacklog */
+export type TenantBacklog = {
+  tenant_id: string
+  due_count: number
+}
+
+/** GET /v1/operator/stats/queue — matches stats.QueueStats */
+export type QueueStats = {
+  pending_due: number
+  in_flight: number
+  pending_scheduled: number
+  oldest_due_age_seconds: number | null
+  failed_last_24h: number
+  attempts_last_5m: number
+  top_tenants_by_due: TenantBacklog[]
+}
+
+/** GET /v1/operator/stats/summary — matches stats.OperatorSummary */
+export type OperatorSummary = {
+  window: StatsWindow
+  tenant_count: number
+  events_received: number
+  deliveries_by_status: Record<string, number>
+  delivery_success_rate: number | null
+}
+
+/** GET /v1/tenants item — matches tenant.tenantResponse (operator list; no secrets) */
+export type OperatorTenant = {
+  id: string
+  name: string
+  created_at: string
+  updated_at: string
+}
+
+/** GET /v1/tenants — matches tenant.listResponse */
+export type OperatorTenantListResponse = {
+  data: OperatorTenant[]
 }

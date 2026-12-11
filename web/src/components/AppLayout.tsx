@@ -10,6 +10,12 @@ const navItems = [
   { to: '/api-keys', label: 'API Keys' },
 ] as const
 
+const operatorNavItems = [
+  { to: '/operator/queue', label: 'Queue Health' },
+  { to: '/operator/summary', label: 'Platform Summary' },
+  { to: '/operator/tenants', label: 'Tenants' },
+] as const
+
 export function AppLayout() {
   const { state, logout } = useAuth()
 
@@ -18,6 +24,7 @@ export function AppLayout() {
   }
 
   const { user, tenant } = state
+  const showOperator = user.is_operator
 
   return (
     <div className="flex min-h-screen">
@@ -42,6 +49,31 @@ export function AppLayout() {
               {item.label}
             </NavLink>
           ))}
+          {showOperator ? (
+            <div className="mt-4">
+              <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
+                Operator
+              </div>
+              <div className="flex flex-col gap-1">
+                {operatorNavItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={({ isActive }) =>
+                      [
+                        'rounded px-2 py-1.5 text-sm',
+                        isActive
+                          ? 'bg-stone-200 font-medium text-stone-900'
+                          : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
+                      ].join(' ')
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </nav>
       </aside>
 

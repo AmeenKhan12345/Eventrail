@@ -61,7 +61,8 @@ func NewRouter(deps Deps) http.Handler {
 	router.Get("/healthz", healthz(deps.Pool))
 	router.Mount("/v1/auth", accounts.Routes())
 	router.Group(func(r chi.Router) {
-		r.Use(auth.Operator(deps.OperatorAPIKey))
+		r.Use(auth.OperatorAccess(deps.OperatorAPIKey, authStore, authStore, authStore))
+		r.Use(auth.CSRF(deps.PublicOrigin))
 		r.Mount("/v1/tenants", tenants.Routes())
 		r.Mount("/v1/operator/stats", statsHandler.OperatorRoutes())
 	})
